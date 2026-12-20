@@ -148,6 +148,9 @@ The application will be available at `http://localhost:3000` (or your configured
 
 ## ⏸️ Turning billing off
 
+> **Current status (since December 20, 2026): billing is off in production.**
+> The Stripe key was removed on purpose, so https://billing.bounceforwardco.com shows "Billing is temporarily unavailable" with a link to the contact page. This is expected, not an outage. See [Turning billing back on](#turning-billing-back-on) when you're ready.
+
 The portal needs a Stripe key to show billing data. If `STRIPE_SECRET_KEY` is unset (or empty), the app still starts and the portal switches to a "billing unavailable" mode. Nothing is deleted; the regular portal comes back on its own once the key is set again.
 
 While billing is off:
@@ -160,17 +163,58 @@ While billing is off:
 | Admin portal | Login still works. The dashboard explains that customer lookup is unavailable, and lookups redirect back to it. |
 | Startup logs | Warn `STRIPE_SECRET_KEY is not set: billing is unavailable.` |
 
-**To turn billing off on Railway:** delete the `STRIPE_SECRET_KEY` variable from the service (don't just revoke the key in Stripe: a revoked key that is still set looks "available" to the app, and every Stripe call then fails). Railway redeploys automatically.
+### Turning billing off in Railway
 
-**To turn it back on:** add `STRIPE_SECRET_KEY` again (a live `sk_live_...` key in production). The usual live/test key checks run again on startup.
+1. In Railway, open the **Bounce Forward Billing** project → `bf-billing-portal` service → **production** environment → **Variables**.
+2. Delete `STRIPE_SECRET_KEY`. If Railway shows the change as staged, click **Deploy** to apply it.
+3. Wait for the new deployment to finish (about a minute), then [check it worked](#checking-which-mode-the-live-site-is-in).
 
-**To try it locally:** dotenv doesn't override a variable that's already set, so blank the key for one run:
+**Revoking or rolling the key in the Stripe dashboard is not enough on its own.** The app only looks at whether the Railway variable is set. A revoked key that's still stored in Railway makes the app think billing is working: it keeps showing the login form, and every Stripe call fails after login. This happened when billing was first turned off on December 20, 2026: the key was removed in Stripe, the site kept showing the login form, and the notice appeared only once the variable was deleted in Railway.
+
+### Turning billing back on
+
+1. In Stripe (live mode), create a secret key under **Developers → API keys**. A key revoked earlier can't be reused.
+2. In Railway, add `STRIPE_SECRET_KEY` with that key to the `bf-billing-portal` service's **production** variables. In production it must start with `sk_live_`, or the app refuses to start.
+3. After the redeploy, the deploy logs should show `✅ Stripe key type: LIVE`, and the main page should show the email login form again.
+4. Test the full flow once: request a magic link with a real customer email, open it, and check that the dashboard loads invoices.
+
+No code changes are needed either way.
+
+### Checking which mode the live site is in
+
+The page title tells you the mode:
+
+```bash
+curl -s https://billing.bounceforwardco.com/ | grep -o '<title>[^<]*</title>'
+# Billing off: <title>Billing unavailable - Bounce Forward Billing Portal</title>
+# Billing on:  <title>Login - Bounce Forward Billing Portal</title>
+```
+
+To see whether Railway has the variable without printing the secret (this repo's Railway CLI is linked to the production service):
+
+```bash
+railway variables --json | python3 -c 'import json,sys; print("SET" if json.load(sys.stdin).get("STRIPE_SECRET_KEY") else "not set")'
+```
+
+**Still seeing the login form after turning billing off?** Check in this order:
+
+1. **Is the variable really gone?** Run the command above. If it says `SET`, delete the variable in Railway (step 2 of [Turning billing off](#turning-billing-off-in-railway)).
+2. **Has the deploy finished?** `railway deployment list` should show the newest deployment as `SUCCESS`.
+3. **Is the new code live?** `curl -s https://billing.bounceforwardco.com/css/styles.css | grep -c billing-paused` should print a number above 0. If it prints `0`, the latest `main` hasn't been deployed.
+
+### Trying it locally
+
+dotenv doesn't override a variable that's already set, so blank the key for one run:
 
 ```bash
 STRIPE_SECRET_KEY= npm start
 ```
 
-The notice is in `views/index.ejs` (the `billingAvailable` branch) and styled by the `.billing-paused` rules at the end of `public/css/styles.css`. To change where the button points, edit its `href` in `views/index.ejs`.
+### Where the code lives
+
+- `server.js`: `billingAvailable` is true when `STRIPE_SECRET_KEY` is set. The `requireBillingPage`, `requireBillingApi` and `requireBillingAdmin` middlewares guard the routes that need Stripe.
+- `views/index.ejs`: the notice is the `!billingAvailable` branch. The original login form is the `else` branch, unchanged. To change where the button points, edit its `href`.
+- `public/css/styles.css`: the `.billing-paused` rules at the end of the file. The notice uses the brand burgundy (`#6B2A28`) for the heading and button, because white text on the lighter pink fails contrast.
 
 ## 📖 Usage
 

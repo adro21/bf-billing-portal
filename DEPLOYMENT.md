@@ -19,7 +19,9 @@ BASE_URL=https://yourdomain.railway.app
 ADMIN_PASSWORD=your_secure_admin_password_min_12_chars
 ```
 
-`STRIPE_SECRET_KEY` is the one variable the app can start without. Delete it to turn billing off: the main page then shows "Billing is temporarily unavailable" with a link to the contact page. Add it back to turn billing on again. See "Turning billing off" in the README.
+`STRIPE_SECRET_KEY` is the one variable the app can start without. Delete it to turn billing off: the main page then shows "Billing is temporarily unavailable" with a link to the contact page. Add it back to turn billing on again. Revoking the key in Stripe alone doesn't switch modes: the variable has to be deleted in Railway.
+
+> **Current status (since December 20, 2026): billing is off in production** and `STRIPE_SECRET_KEY` is not set in Railway. See "Turning billing off" in the README for how to turn it back on and how to check the mode.
 
 #### Legacy Variables (Deprecated - Not Recommended)
 ```bash
