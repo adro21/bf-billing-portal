@@ -79,6 +79,7 @@ JWT_SECRET=your_very_long_random_jwt_secret_here
 # Stripe Secret Key 
 # DEVELOPMENT: Use test key (sk_test_...)
 # PRODUCTION: Use live key (sk_live_...)
+# Leave unset to turn billing off (see "Turning billing off" below)
 STRIPE_SECRET_KEY=sk_test_your_stripe_secret_key_here
 
 # Base URL for magic links
@@ -98,6 +99,7 @@ The application includes automatic validation:
 - ✅ Prevents using live Stripe keys in development
 - ✅ Prevents using test Stripe keys in production
 - ✅ Validates all required environment variables on startup
+- ✅ Starts without `STRIPE_SECRET_KEY` and shows a "billing unavailable" page (see "Turning billing off" below)
 - ✅ Environment-aware security settings (HTTPS cookies in production)
 
 ### 3. Service Setup
@@ -143,6 +145,32 @@ npm start
 ```
 
 The application will be available at `http://localhost:3000` (or your configured PORT).
+
+## ⏸️ Turning billing off
+
+The portal needs a Stripe key to show billing data. If `STRIPE_SECRET_KEY` is unset (or empty), the app still starts and the portal switches to a "billing unavailable" mode. Nothing is deleted; the regular portal comes back on its own once the key is set again.
+
+While billing is off:
+
+| Where | What happens |
+| --- | --- |
+| `GET /` | Shows "Billing is temporarily unavailable" with a **Contact us** button linking to https://www.bounceforwardco.com/contact, in place of the login form. Still returns 200, so Railway's health check passes. |
+| `POST /send-magic-link`, `GET /verify`, `GET /dashboard` | Redirect to `/`, so old tabs and recent magic links land on the notice. |
+| `GET /download-all-invoices` | Returns `503` with `{"error": "Billing is temporarily unavailable"}`. |
+| Admin portal | Login still works. The dashboard explains that customer lookup is unavailable, and lookups redirect back to it. |
+| Startup logs | Warn `STRIPE_SECRET_KEY is not set: billing is unavailable.` |
+
+**To turn billing off on Railway:** delete the `STRIPE_SECRET_KEY` variable from the service (don't just revoke the key in Stripe: a revoked key that is still set looks "available" to the app, and every Stripe call then fails). Railway redeploys automatically.
+
+**To turn it back on:** add `STRIPE_SECRET_KEY` again (a live `sk_live_...` key in production). The usual live/test key checks run again on startup.
+
+**To try it locally:** dotenv doesn't override a variable that's already set, so blank the key for one run:
+
+```bash
+STRIPE_SECRET_KEY= npm start
+```
+
+The notice is in `views/index.ejs` (the `billingAvailable` branch) and styled by the `.billing-paused` rules at the end of `public/css/styles.css`. To change where the button points, edit its `href` in `views/index.ejs`.
 
 ## 📖 Usage
 

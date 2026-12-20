@@ -19,6 +19,8 @@ BASE_URL=https://yourdomain.railway.app
 ADMIN_PASSWORD=your_secure_admin_password_min_12_chars
 ```
 
+`STRIPE_SECRET_KEY` is the one variable the app can start without. Delete it to turn billing off: the main page then shows "Billing is temporarily unavailable" with a link to the contact page. Add it back to turn billing on again. See "Turning billing off" in the README.
+
 #### Legacy Variables (Deprecated - Not Recommended)
 ```bash
 # The old admin test route is deprecated - use the new Admin Portal instead
@@ -86,7 +88,8 @@ The app logs important security events:
 
 #### Common Issues
 ```bash
-❌ Missing required environment variables: STRIPE_SECRET_KEY, JWT_SECRET
+❌ Missing required environment variables: JWT_SECRET
+⚠️  STRIPE_SECRET_KEY is not set: billing is unavailable.   (expected only while billing is turned off)
 ❌ SECURITY WARNING: Production environment detected but using test Stripe key!
 ❌ SECURITY WARNING: Development environment detected but using live Stripe key!
 ```

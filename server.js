@@ -11,25 +11,39 @@ const JSZip = require('jszip');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Billing runs on Stripe. Without STRIPE_SECRET_KEY the portal still starts,
+// but the main page shows a "billing is temporarily unavailable" notice in
+// place of the login form, and routes that need Stripe send people back to it.
+// Set the key again and the full portal returns on the next deploy.
+const billingAvailable = Boolean((process.env.STRIPE_SECRET_KEY || '').trim());
+
 // Environment validation and Stripe client setup
 function validateEnvironment() {
-  const requiredVars = ['STRIPE_SECRET_KEY', 'JWT_SECRET', 'RESEND_API_KEY', 'SENDER_EMAIL', 'BASE_URL', 'ADMIN_PASSWORD'];
+  const requiredVars = ['JWT_SECRET', 'RESEND_API_KEY', 'SENDER_EMAIL', 'BASE_URL', 'ADMIN_PASSWORD'];
   const missing = requiredVars.filter(varName => !process.env[varName]);
-  
+
   if (missing.length > 0) {
     console.error('❌ Missing required environment variables:', missing.join(', '));
     process.exit(1);
   }
 
+  const nodeEnv = process.env.NODE_ENV || 'development';
+
+  if (!billingAvailable) {
+    console.warn('⚠️  STRIPE_SECRET_KEY is not set: billing is unavailable.');
+    console.warn('   The main page shows a notice linking to the contact page until the key is set again.');
+    console.log(`✅ Environment: ${nodeEnv}`);
+    return;
+  }
+
   // Validate Stripe key matches environment
   const stripeKey = process.env.STRIPE_SECRET_KEY;
-  const nodeEnv = process.env.NODE_ENV || 'development';
-  
+
   if (nodeEnv === 'production' && !stripeKey.startsWith('sk_live_')) {
     console.error('❌ SECURITY WARNING: Production environment detected but using test Stripe key!');
     process.exit(1);
   }
-  
+
   if (nodeEnv === 'development' && stripeKey.startsWith('sk_live_')) {
     console.error('❌ SECURITY WARNING: Development environment detected but using live Stripe key!');
     console.error('   This could result in charges to real customers. Exiting for safety.');
@@ -54,7 +68,7 @@ function getStripeClient() {
 validateEnvironment();
 
 // Initialize Stripe and Resend
-const stripe = getStripeClient();
+const stripe = billingAvailable ? getStripeClient() : null;
 const resend = new Resend(process.env.RESEND_API_KEY);
 
 // Helper function to intelligently select the best customer for an email
@@ -289,17 +303,32 @@ const authenticateAdmin = (req, res, next) => {
   }
 };
 
+// Routes that need Stripe. Without a key, each one sends people somewhere that
+// explains billing is unavailable, instead of failing on a Stripe call.
+const requireBilling = (onUnavailable) => (req, res, next) =>
+  billingAvailable ? next() : onUnavailable(req, res);
+
+const requireBillingPage = requireBilling((req, res) => res.redirect('/'));
+const requireBillingApi = requireBilling((req, res) =>
+  res.status(503).json({ error: 'Billing is temporarily unavailable' })
+);
+const requireBillingAdmin = requireBilling((req, res) => res.redirect('/admin/dashboard'));
+
+const ADMIN_BILLING_UNAVAILABLE =
+  'Customer lookup is unavailable because STRIPE_SECRET_KEY is not set. Add the key to turn billing back on.';
+
 // Routes
 
-// Landing page with email form
+// Landing page with email form (or the billing unavailable notice).
+// Always 200: Railway's health check hits this path.
 app.get('/', (req, res) => {
   const error = req.query.error;
   const message = req.query.message;
-  res.render('index', { error, message });
+  res.render('index', { error, message, billingAvailable });
 });
 
 // Send magic link
-app.post('/send-magic-link', magicLinkLimiter, async (req, res) => {
+app.post('/send-magic-link', requireBillingPage, magicLinkLimiter, async (req, res) => {
   const { email } = req.body;
 
   if (!email || !email.includes('@')) {
@@ -424,7 +453,7 @@ app.post('/send-magic-link', magicLinkLimiter, async (req, res) => {
 });
 
 // Verify magic link and set auth cookie
-app.get('/verify', (req, res) => {
+app.get('/verify', requireBillingPage, (req, res) => {
   const { token } = req.query;
 
   if (!token) {
@@ -449,7 +478,7 @@ app.get('/verify', (req, res) => {
 });
 
 // Dashboard - view billing history
-app.get('/dashboard', authenticateToken, async (req, res) => {
+app.get('/dashboard', requireBillingPage, authenticateToken, async (req, res) => {
   try {
     const { email } = req.user;
 
@@ -541,7 +570,7 @@ app.get('/dashboard', authenticateToken, async (req, res) => {
 // Legacy admin-test route removed - use the new Admin Portal at /admin instead
 
 // Download all invoices as ZIP
-app.get('/download-all-invoices', async (req, res) => {
+app.get('/download-all-invoices', requireBillingApi, async (req, res) => {
   try {
     let customer = null;
     let email = null;
@@ -773,8 +802,8 @@ app.post('/admin/login', async (req, res) => {
 
 // Admin dashboard
 app.get('/admin/dashboard', authenticateAdmin, (req, res) => {
-  res.render('admin-dashboard', { 
-    error: null, 
+  res.render('admin-dashboard', {
+    error: billingAvailable ? null : ADMIN_BILLING_UNAVAILABLE,
     message: null, 
     customers: [], 
     searchEmail: null 
@@ -782,7 +811,7 @@ app.get('/admin/dashboard', authenticateAdmin, (req, res) => {
 });
 
 // Customer lookup
-app.post('/admin/lookup', authenticateAdmin, async (req, res) => {
+app.post('/admin/lookup', authenticateAdmin, requireBillingAdmin, async (req, res) => {
   const { customerEmail } = req.body;
   
   if (!customerEmail || !customerEmail.includes('@')) {
@@ -831,7 +860,7 @@ app.post('/admin/lookup', authenticateAdmin, async (req, res) => {
 });
 
 // View customer dashboard (admin)
-app.get('/admin/view-customer/:customerId', authenticateAdmin, async (req, res) => {
+app.get('/admin/view-customer/:customerId', authenticateAdmin, requireBillingAdmin, async (req, res) => {
   const { customerId } = req.params;
   
   if (!customerId || !customerId.startsWith('cus_')) {
